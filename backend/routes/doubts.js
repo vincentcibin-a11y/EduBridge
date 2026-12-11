@@ -11,7 +11,9 @@ router.get("/", auth, async (req, res) => {
   try {
     const subject = typeof req.query.subject === "string" ? req.query.subject.trim().slice(0, 100) : "";
     const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 100) : "";
+    const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
     const filter = {};
+    if (["open", "resolved"].includes(status)) filter.status = status;
     if (subject) filter.subject = { $regex: escapeRegex(subject), $options: "i" };
     if (search) {
       const query = escapeRegex(search);

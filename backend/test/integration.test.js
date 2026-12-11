@@ -174,6 +174,7 @@ test("registration, peer doubt solving, booking, completion and review work end 
     assert.equal(tutorReviews.body.reviews.length, 1);
     assert.equal(tutorReviews.body.reviews[0].rating, 5);
   });
+
   await t.test("students can update profiles and search tutors by subject", async () => {
     const learnerProfile = await request("/api/auth/profile", {
       method: "PUT",
@@ -267,5 +268,60 @@ test("registration, peer doubt solving, booking, completion and review work end 
       token: tutor.token
     });
     assert.equal(completion.response.status, 409);
+  });
+
+  await t.test("doubts can be filtered by status", async () => {
+    const openDoubt = await request("/api/doubts", {
+      method: "POST",
+      token: learner.token,
+      body: JSON.stringify({
+        title: "Open doubt for filter test",
+        description: "Testing status filter",
+        subject: "OS"
+      })
+    });
+    assert.equal(openDoubt.response.status, 201);
+
+    const onlyOpen = await request("/api/doubts?status=open", { token: learner.token });
+    assert.equal(onlyOpen.response.status, 200);
+    assert.ok(onlyOpen.body.doubts.some((d) => d.title === "Open doubt for filter test"));
+    assert.equal(onlyOpen.body.doubts.every((d) => d.status === "open"), true);
+
+    const onlyResolved = await request("/api/doubts?status=resolved", { token: learner.token });
+    assert.equal(onlyResolved.response.status, 200);
+    assert.equal(onlyResolved.body.doubts.every((d) => d.status === "resolved"), true);
+  });
+
+  await t.test("learner can cancel a pending booking and cancelled bookings cannot be accepted", async () => {
+    const tomorrow = new Date();
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const date = tomorrow.toISOString().slice(0, 10);
+
+    const created = await request("/api/bookings", {
+      method: "POST",
+      token: learner.token,
+      body: JSON.stringify({
+        tutor: tutor.user.id,
+        subject: "Operating Systems",
+        mode: "online",
+        date,
+        time: "16:00"
+      })
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.body));
+    const cancelledId = created.body.booking._id;
+
+    const cancelled = await request(`/api/bookings/${cancelledId}/cancel`, {
+      method: "PUT",
+      token: learner.token
+    });
+    assert.equal(cancelled.response.status, 200, JSON.stringify(cancelled.body));
+    assert.equal(cancelled.body.booking.status, "cancelled");
+
+    const acceptAttempt = await request(`/api/bookings/${cancelledId}/accept`, {
+      method: "PUT",
+      token: tutor.token
+    });
+    assert.equal(acceptAttempt.response.status, 409);
   });
 });

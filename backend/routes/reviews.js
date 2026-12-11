@@ -13,7 +13,9 @@ router.post("/booking/:bookingId", auth, async (req, res) => {
       return res.status(400).json({ message: "Invalid booking ID" });
     }
     const { rating, feedback = "" } = req.body;
-    const score = Number(rating);
+    const isNumericInput = typeof rating === "number" ||
+      (typeof rating === "string" && rating.trim() !== "");
+    const score = isNumericInput ? Number(rating) : Number.NaN;
     if (!Number.isInteger(score) || score < 1 || score > 5) {
       return res.status(400).json({ message: "Rating must be an integer from 1 to 5" });
     }

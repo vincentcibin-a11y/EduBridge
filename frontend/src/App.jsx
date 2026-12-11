@@ -91,15 +91,16 @@ function Layout({ user, setUser }) {
 
       <main id="main-content" className="container" tabIndex="-1">
         <Routes>
-          <Route path="/login" element={user ? <Navigate to="/" /> : <Auth mode="login" setUser={setUser} />} />
-          <Route path="/register" element={user ? <Navigate to="/" /> : <Auth mode="register" setUser={setUser} />} />
-          <Route path="/" element={user ? <Dashboard user={user} /> : <Navigate to="/login" />} />
-          <Route path="/doubts" element={user ? <Doubts /> : <Navigate to="/login" />} />
-          <Route path="/doubts/:id" element={user ? <DoubtDetails /> : <Navigate to="/login" />} />
-          <Route path="/tutors" element={user ? <Tutors /> : <Navigate to="/login" />} />
-          <Route path="/bookings" element={user ? <Bookings user={user} /> : <Navigate to="/login" />} />
-          <Route path="/notifications" element={user ? <Notifications /> : <Navigate to="/login" />} />
-          <Route path="/profile" element={user ? <Profile user={user} setUser={setUser} /> : <Navigate to="/login" />} />
+          <Route path="/login" element={user ? <Navigate to="/" replace /> : <Auth mode="login" setUser={setUser} />} />
+          <Route path="/register" element={user ? <Navigate to="/" replace /> : <Auth mode="register" setUser={setUser} />} />
+          <Route path="/" element={user ? <Dashboard user={user} /> : <Navigate to="/login" replace />} />
+          <Route path="/doubts" element={user ? <Doubts /> : <Navigate to="/login" replace />} />
+          <Route path="/doubts/:id" element={user ? <DoubtDetails user={user} /> : <Navigate to="/login" replace />} />
+          <Route path="/tutors" element={user ? <Tutors /> : <Navigate to="/login" replace />} />
+          <Route path="/bookings" element={user ? <Bookings user={user} /> : <Navigate to="/login" replace />} />
+          <Route path="/notifications" element={user ? <Notifications /> : <Navigate to="/login" replace />} />
+          <Route path="/profile" element={user ? <Profile user={user} setUser={setUser} /> : <Navigate to="/login" replace />} />
+          <Route path="*" element={<Navigate to={user ? "/" : "/login"} replace />} />
         </Routes>
       </main>
     </div>
@@ -111,6 +112,11 @@ function Auth({ mode, setUser }) {
   const [form, setForm] = useState(mode === "login" ? { email: "", password: "" } : emptyUser);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setForm(mode === "login" ? { email: "", password: "" } : emptyUser);
+    setError("");
+  }, [mode]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -247,17 +253,18 @@ function Auth({ mode, setUser }) {
 function Dashboard({ user }) {
   const [stats, setStats] = useState({ doubts: 0, tutors: 0, bookings: 0 });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     Promise.all([api.get("/doubts"), api.get("/tutors"), api.get("/bookings")])
       .then(([d, t, b]) =>
         setStats({
-          doubts: d.data.doubts.length,
+          doubts: d.data.doubts.filter((item) => item.status === "open").length,
           tutors: t.data.tutors.length,
           bookings: b.data.bookings.length
         })
       )
-      .catch(() => {})
+      .catch((e) => setError(e.response?.data?.message || "Unable to load dashboard statistics"))
       .finally(() => setLoading(false));
   }, []);
 
@@ -297,6 +304,12 @@ function Dashboard({ user }) {
           </div>
         </div>
       </section>
+
+      {error && (
+        <div className="alert" role="alert">
+          {error}
+        </div>
+      )}
 
       <section className="stats" aria-label="Platform Statistics">
         {loading ? (
@@ -366,22 +379,35 @@ function Stat({ icon, label, value }) {
 function Doubts() {
   const [doubts, setDoubts] = useState([]);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", subject: "", tags: "" });
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const load = () =>
-    api
-      .get("/doubts", { params: search ? { search } : undefined })
+  const load = (nextSearch = search, nextStatus = statusFilter) => {
+    setError("");
+    setLoading(true);
+    const params = {};
+    if (nextSearch.trim()) params.search = nextSearch.trim();
+    if (nextStatus) params.status = nextStatus;
+
+    return api
+      .get("/doubts", { params: Object.keys(params).length ? params : undefined })
       .then((r) => setDoubts(r.data.doubts))
-      .catch((e) => setError(e.response?.data?.message || "Unable to load doubts"));
+      .catch((e) => setError(e.response?.data?.message || "Unable to load doubts"))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    load();
+    load("", "");
   }, []);
 
   const create = async (e) => {
     e.preventDefault();
+    setError("");
+    setSubmitting(true);
     try {
       await api.post("/doubts", {
         ...form,
@@ -395,7 +421,15 @@ function Doubts() {
       load();
     } catch (e) {
       setError(e.response?.data?.message || "Unable to create doubt");
+    } finally {
+      setSubmitting(false);
     }
+  };
+
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("");
+    load("", "");
   };
 
   return (
@@ -459,8 +493,8 @@ function Doubts() {
               value={form.tags}
               onChange={(e) => setForm({ ...form, tags: e.target.value })}
             />
-            <button className="primary" type="submit">
-              Post Doubt
+            <button className="primary" type="submit" disabled={submitting}>
+              {submitting ? "Posting..." : "Post Doubt"}
             </button>
           </form>
         </section>
@@ -475,7 +509,25 @@ function Doubts() {
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load()}
         />
-        <button className="secondary" onClick={load} aria-label="Submit doubt search">
+        <select
+          aria-label="Filter doubts by status"
+          value={statusFilter}
+          onChange={(e) => {
+            const nextStatus = e.target.value;
+            setStatusFilter(nextStatus);
+            load(search, nextStatus);
+          }}
+        >
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="resolved">Resolved</option>
+        </select>
+        {(search || statusFilter) && (
+          <button className="secondary" type="button" onClick={resetFilters} aria-label="Clear doubt search">
+            Clear
+          </button>
+        )}
+        <button className="secondary" type="button" onClick={() => load()} aria-label="Submit doubt search">
           Search
         </button>
       </div>
@@ -487,25 +539,38 @@ function Doubts() {
       )}
 
       <div className="list" aria-label="List of Academic Doubts">
-        {doubts.map((d) => (
-          <Link
-            to={`/doubts/${d._id}`}
-            className="list-card"
-            key={d._id}
-            aria-label={`${d.title}, subject: ${d.subject}, status: ${d.status}`}
-          >
-            <div>
-              <span className="tag">{d.subject}</span>
-              <h3>{d.title}</h3>
-              <p>{d.description}</p>
-              <small>
-                By {d.author?.name || "Student"} • {d.answers?.length || 0} answers
-              </small>
-            </div>
-            <span className={`status ${d.status}`}>{d.status}</span>
-          </Link>
-        ))}
-        {!doubts.length && (
+        {loading ? (
+          <div className="loading" role="status">Loading doubts…</div>
+        ) : (
+          doubts.map((d) => (
+            <Link
+              to={`/doubts/${d._id}`}
+              className="list-card"
+              key={d._id}
+              aria-label={`${d.title}, subject: ${d.subject}, status: ${d.status}`}
+            >
+              <div>
+                <span className="tag">{d.subject}</span>
+                <h3>{d.title}</h3>
+                <p>{d.description}</p>
+                {d.tags?.length > 0 && (
+                  <div className="chips" aria-label="Doubt tags">
+                    {d.tags.slice(0, 4).map((tag, idx) => (
+                      <span className="tag subtle" key={`${tag}-${idx}`}>
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <small>
+                  By {d.author?.name || "Student"} • {d.answers?.length || 0} answers
+                </small>
+              </div>
+              <span className={`status ${d.status}`}>{d.status}</span>
+            </Link>
+          ))
+        )}
+        {!doubts.length && !loading && (
           <div className="empty" role="status">
             No doubts found. Be the first to ask!
           </div>
@@ -515,10 +580,11 @@ function Doubts() {
   );
 }
 
-function DoubtDetails() {
+function DoubtDetails({ user }) {
   const { id } = useParams();
   const [d, setD] = useState(null);
   const [answer, setAnswer] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   const load = () =>
@@ -533,17 +599,22 @@ function DoubtDetails() {
 
   const post = async (e) => {
     e.preventDefault();
+    setError("");
+    setSubmitting(true);
     try {
       await api.post(`/doubts/${id}/answers`, { content: answer });
       setAnswer("");
-      load();
+      await load();
     } catch (e) {
       setError(e.response?.data?.message || "Unable to post answer");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const toggleStatus = async () => {
     if (!d) return;
+    setError("");
     const nextStatus = d.status === "open" ? "resolved" : "open";
     try {
       await api.put(`/doubts/${id}/status`, { status: nextStatus });
@@ -555,28 +626,48 @@ function DoubtDetails() {
 
   if (!d) return <div className="loading" role="status">{error || "Loading doubt details..."}</div>;
 
+  const isAuthor = String(d.author?._id || d.author) === String(user.id);
+
   return (
     <>
       <Link to="/doubts" className="back" aria-label="Return to Doubt Board">
         ← Back to doubts
       </Link>
 
+      {error && (
+        <div className="alert" role="alert">
+          {error}
+        </div>
+      )}
+
       <section className="detail" aria-labelledby="doubt-detail-title">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
           <div>
             <span className="tag">{d.subject}</span>
+            <span className={`status ${d.status}`} style={{ marginLeft: "8px" }}>{d.status}</span>
             <h1 id="doubt-detail-title">{d.title}</h1>
           </div>
-          <button
-            className={d.status === "open" ? "primary small" : "secondary small"}
-            onClick={toggleStatus}
-            aria-label={`Mark doubt as ${d.status === "open" ? "resolved" : "open"}`}
-          >
-            {d.status === "open" ? "Mark as Resolved" : "Re-open Doubt"}
-          </button>
+          {isAuthor && (
+            <button
+              className={d.status === "open" ? "primary small" : "secondary small"}
+              onClick={toggleStatus}
+              aria-label={`Mark doubt as ${d.status === "open" ? "resolved" : "open"}`}
+            >
+              {d.status === "open" ? "Mark as Resolved" : "Re-open Doubt"}
+            </button>
+          )}
         </div>
         <p className="lead">{d.description}</p>
-        <small>Asked by {d.author?.name} • {d.author?.college}</small>
+        {d.tags?.length > 0 && (
+          <div className="chips" aria-label="Doubt tags">
+            {d.tags.map((tag, idx) => (
+              <span className="tag subtle" key={`${tag}-${idx}`}>
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
+        <small>Asked by {d.author?.name || "Student"} • {d.author?.college}</small>
       </section>
 
       <div className="section-head">
@@ -615,8 +706,8 @@ function DoubtDetails() {
             required
             maxLength={5000}
           />
-          <button className="primary" type="submit">
-            Post Answer
+          <button className="primary" type="submit" disabled={submitting}>
+            {submitting ? "Posting..." : "Post Answer"}
           </button>
         </form>
       </section>
@@ -627,17 +718,23 @@ function DoubtDetails() {
 function Tutors() {
   const [tutors, setTutors] = useState([]);
   const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
 
-  const load = () =>
-    api
-      .get("/tutors", { params: search ? { search } : undefined })
+  const load = (nextSearch = search) => {
+    setError("");
+    setLoading(true);
+    const trimmed = nextSearch.trim();
+    return api
+      .get("/tutors", { params: trimmed ? { search: trimmed } : undefined })
       .then((r) => setTutors(r.data.tutors))
-      .catch((e) => setError(e.response?.data?.message || "Unable to load tutors"));
+      .catch((e) => setError(e.response?.data?.message || "Unable to load tutors"))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
-    load();
+    load("");
   }, []);
 
   return (
@@ -659,7 +756,20 @@ function Tutors() {
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load()}
         />
-        <button className="secondary" onClick={load} aria-label="Submit tutor search">
+        {search && (
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => {
+              setSearch("");
+              load("");
+            }}
+            aria-label="Clear tutor search"
+          >
+            Clear
+          </button>
+        )}
+        <button className="secondary" type="button" onClick={() => load()} aria-label="Submit tutor search">
           Search
         </button>
       </div>
@@ -670,37 +780,41 @@ function Tutors() {
         </div>
       )}
 
-      <div className="tutor-grid" aria-label="Available Peer Tutors">
-        {tutors.map((t) => (
-          <div className="tutor-card" key={t._id}>
-            <div className="avatar big" aria-hidden="true">
-              {t.name?.[0]}
+      {loading ? (
+        <div className="loading" role="status">Loading peer tutors…</div>
+      ) : (
+        <div className="tutor-grid" aria-label="Available Peer Tutors">
+          {tutors.map((t) => (
+            <div className="tutor-card" key={t._id}>
+              <div className="avatar big" aria-hidden="true">
+                {t.name?.[0]}
+              </div>
+              <h3>{t.name}</h3>
+              <small>{t.course} • {t.college}</small>
+              <p>{t.bio || "Peer tutor ready to help fellow students."}</p>
+              <div className="chips">
+                {[...(t.subjects || []), ...(t.skills || [])].slice(0, 5).map((x, idx) => (
+                  <span className="tag" key={`${x}-${idx}`}>
+                    {x}
+                  </span>
+                ))}
+              </div>
+              <div className="tutor-foot">
+                <span>★ {Number(t.ratingAverage || 0).toFixed(1)} ({t.ratingCount || 0}) · {t.reputation || 0} pts</span>
+                <button
+                  className="primary small"
+                  onClick={() => setSelected(t)}
+                  aria-label={`Request tutoring session with ${t.name}`}
+                >
+                  Request Session
+                </button>
+              </div>
             </div>
-            <h3>{t.name}</h3>
-            <small>{t.course} • {t.college}</small>
-            <p>{t.bio || "Peer tutor ready to help fellow students."}</p>
-            <div className="chips">
-              {[...(t.subjects || []), ...(t.skills || [])].slice(0, 5).map((x) => (
-                <span className="tag" key={x}>
-                  {x}
-                </span>
-              ))}
-            </div>
-            <div className="tutor-foot">
-              <span>★ {Number(t.ratingAverage || 0).toFixed(1)} ({t.ratingCount || 0}) · {t.reputation || 0} pts</span>
-              <button
-                className="primary small"
-                onClick={() => setSelected(t)}
-                aria-label={`Request tutoring session with ${t.name}`}
-              >
-                Request Session
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
-      {!tutors.length && (
+      {!tutors.length && !loading && (
         <div className="empty" role="status">
           No tutors found matching your search. Add subjects and skills in your profile to be discoverable!
         </div>
@@ -712,6 +826,7 @@ function Tutors() {
 }
 
 function BookingModal({ tutor, close }) {
+  const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({
     subject: tutor.subjects?.[0] || "",
     mode: "offline",
@@ -720,26 +835,49 @@ function BookingModal({ tutor, close }) {
     location: "College Library",
     notes: ""
   });
-  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const modalRef = useRef(null);
+  const timerRef = useRef(null);
 
-  // Close modal on Escape key press
+  // Close modal on Escape key press and clear pending timer on unmount
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
   }, [close]);
+
+  const handleModeChange = (mode) => {
+    setForm((prev) => ({
+      ...prev,
+      mode,
+      location: mode === "online" && prev.location === "College Library"
+        ? ""
+        : mode === "offline" && prev.location === ""
+          ? "College Library"
+          : prev.location
+    }));
+  };
 
   const submit = async (e) => {
     e.preventDefault();
+    setError("");
+    setSuccess("");
+    setSubmitting(true);
     try {
       await api.post("/bookings", { ...form, tutor: tutor._id });
-      setMsg("Tutoring request sent successfully.");
-      setTimeout(close, 900);
+      setSuccess("Tutoring request sent successfully.");
+      timerRef.current = setTimeout(close, 900);
     } catch (e) {
-      setMsg(e.response?.data?.message || "Unable to send request");
+      setError(e.response?.data?.message || "Unable to send request");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -763,9 +901,15 @@ function BookingModal({ tutor, close }) {
         <h2 id="modal-title">{tutor.name}</h2>
         <p className="muted">{tutor.subjects?.join(" • ") || "Academic support"}</p>
 
-        {msg && (
-          <div className="alert success" role="alert" aria-live="polite">
-            {msg}
+        {error && (
+          <div className="alert" role="alert" aria-live="assertive">
+            {error}
+          </div>
+        )}
+
+        {success && (
+          <div className="alert success" role="status" aria-live="polite">
+            {success}
           </div>
         )}
 
@@ -785,7 +929,7 @@ function BookingModal({ tutor, close }) {
             id="booking-mode"
             aria-label="Mode of session"
             value={form.mode}
-            onChange={(e) => setForm({ ...form, mode: e.target.value })}
+            onChange={(e) => handleModeChange(e.target.value)}
           >
             <option value="offline">Offline (Campus)</option>
             <option value="online">Online</option>
@@ -797,6 +941,7 @@ function BookingModal({ tutor, close }) {
               <input
                 id="booking-date"
                 type="date"
+                min={today}
                 aria-label="Session date"
                 value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
@@ -819,7 +964,7 @@ function BookingModal({ tutor, close }) {
           <label htmlFor="booking-location" className="sr-only">Location</label>
           <input
             id="booking-location"
-            placeholder="Campus location or online link"
+            placeholder={form.mode === "online" ? "Meeting link (optional)" : "Campus location"}
             aria-label="Campus location or meeting link"
             value={form.location}
             onChange={(e) => setForm({ ...form, location: e.target.value })}
@@ -834,8 +979,8 @@ function BookingModal({ tutor, close }) {
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
           />
 
-          <button className="primary" type="submit">
-            Send Request
+          <button className="primary" type="submit" disabled={submitting}>
+            {submitting ? "Sending..." : "Send Request"}
           </button>
         </form>
       </section>
@@ -847,6 +992,7 @@ function Bookings({ user }) {
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState("");
 
   const load = () =>
     api
@@ -860,11 +1006,15 @@ function Bookings({ user }) {
   }, []);
 
   const act = async (id, type) => {
+    setError("");
+    setBusyId(id);
     try {
       await api.put(`/bookings/${id}/${type}`);
-      load();
+      await load();
     } catch (e) {
       setError(e.response?.data?.message || "Action failed");
+    } finally {
+      setBusyId("");
     }
   };
 
@@ -888,65 +1038,78 @@ function Bookings({ user }) {
         {loading ? (
           <div className="loading" role="status">Loading sessions…</div>
         ) : (
-          items.map((b) => (
-            <div className="booking" key={b._id}>
-              <div>
-                <span className={`status ${b.status}`}>{b.status}</span>
-                <h3>{b.subject}</h3>
-                <p>
-                  {String(b.learner?._id) === String(user.id) ? "Tutor: " : "Learner: "}
-                  <b>
-                    {String(b.learner?._id) === String(user.id)
-                      ? b.tutor?.name
-                      : b.learner?.name}
-                  </b>
-                </p>
-                <small>
-                  {b.date} • {b.time} • {b.mode} • {b.location || "Online"}
-                </small>
-              </div>
-              <div className="booking-actions">
-                {String(b.tutor?._id) === String(user.id) && b.status === "pending" && (
-                  <>
+          items.map((b) => {
+            const isLearner = String(b.learner?._id) === String(user.id);
+            const isTutor = String(b.tutor?._id) === String(user.id);
+            const isBusy = busyId === b._id;
+            return (
+              <div className="booking" key={b._id}>
+                <div>
+                  <span className={`status ${b.status}`}>{b.status}</span>
+                  <h3>{b.subject}</h3>
+                  <p>
+                    {isLearner ? "Tutor: " : "Learner: "}
+                    <b>{isLearner ? b.tutor?.name : b.learner?.name}</b>
+                  </p>
+                  <small>
+                    {b.date} • {b.time} • {b.mode} • {b.location || "Online"}
+                  </small>
+                  {b.notes && <p className="booking-notes">{b.notes}</p>}
+                </div>
+                <div className="booking-actions">
+                  {isTutor && b.status === "pending" && (
+                    <>
+                      <button
+                        className="secondary"
+                        disabled={isBusy}
+                        onClick={() => act(b._id, "reject")}
+                        aria-label="Reject booking request"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        className="primary"
+                        disabled={isBusy}
+                        onClick={() => act(b._id, "accept")}
+                        aria-label="Accept booking request"
+                      >
+                        Accept
+                      </button>
+                    </>
+                  )}
+                  {isLearner && b.status === "pending" && (
                     <button
                       className="secondary"
-                      onClick={() => act(b._id, "reject")}
-                      aria-label="Reject booking request"
+                      disabled={isBusy}
+                      onClick={() => act(b._id, "cancel")}
+                      aria-label="Cancel booking request"
                     >
-                      Reject
+                      Cancel Request
                     </button>
+                  )}
+                  {b.status === "accepted" && (
                     <button
                       className="primary"
-                      onClick={() => act(b._id, "accept")}
-                      aria-label="Accept booking request"
+                      disabled={isBusy}
+                      onClick={() => act(b._id, "complete")}
+                      aria-label="Mark session as completed"
                     >
-                      Accept
+                      <CheckCircle2 size={16} aria-hidden="true" /> Complete
                     </button>
-                  </>
-                )}
-                {["accepted"].includes(b.status) && (
-                  <button
-                    className="primary"
-                    onClick={() => act(b._id, "complete")}
-                    aria-label="Mark session as completed"
-                  >
-                    <CheckCircle2 size={16} aria-hidden="true" /> Complete
-                  </button>
-                )}
-                {b.status === "completed" &&
-                  String(b.learner?._id) === String(user.id) &&
-                  !b.reviewedByLearner && <ReviewForm booking={b} onDone={load} />}
-                {b.status === "completed" &&
-                  b.reviewedByLearner &&
-                  String(b.learner?._id) === String(user.id) && (
+                  )}
+                  {b.status === "completed" && isLearner && !b.reviewedByLearner && (
+                    <ReviewForm booking={b} onDone={load} />
+                  )}
+                  {b.status === "completed" && b.reviewedByLearner && isLearner && (
                     <span className="success-text" role="status">
                       <UserCheck size={16} style={{ verticalAlign: "middle", marginRight: "4px" }} />
                       Review submitted
                     </span>
                   )}
+                </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
         {!items.length && !loading && (
           <div className="empty" role="status">No tutoring sessions yet.</div>
@@ -1014,6 +1177,7 @@ function Notifications() {
   const [unread, setUnread] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
   const load = () =>
     api
@@ -1030,17 +1194,26 @@ function Notifications() {
   }, []);
 
   const markRead = async (id) => {
+    setError("");
     try {
       await api.put(`/notifications/${id}/read`);
-      load();
-    } catch (e) {}
+      await load();
+    } catch (e) {
+      setError(e.response?.data?.message || "Unable to mark notification as read");
+    }
   };
 
   const markAll = async () => {
+    setError("");
+    setBusy(true);
     try {
       await api.put("/notifications/read-all");
-      load();
-    } catch (e) {}
+      await load();
+    } catch (e) {
+      setError(e.response?.data?.message || "Unable to mark all notifications as read");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -1058,7 +1231,12 @@ function Notifications() {
           </h1>
           <p>Stay updated about answers and tutoring sessions.</p>
         </div>
-        <button className="secondary" onClick={markAll} aria-label="Mark all notifications as read">
+        <button
+          className="secondary"
+          onClick={markAll}
+          disabled={unread === 0 || busy}
+          aria-label="Mark all notifications as read"
+        >
           <Bell size={16} aria-hidden="true" />
           Mark all as read
         </button>
@@ -1075,25 +1253,42 @@ function Notifications() {
           <div className="loading" role="status">Loading notifications…</div>
         ) : (
           items.map((n) => (
-            <div
+            <article
               className={`notification ${n.read ? "read" : ""}`}
               key={n._id}
-              onClick={() => !n.read && markRead(n._id)}
-              role="button"
-              tabIndex="0"
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && !n.read && markRead(n._id)}
               aria-label={`${n.title}: ${n.message}. ${n.read ? "Read" : "Unread"}`}
             >
               <span className="notification-icon" aria-hidden="true">
                 <Bell size={17} />
               </span>
-              <div>
+              <div style={{ flex: 1 }}>
                 <b>{n.title}</b>
                 <p>{n.message}</p>
                 <small>{new Date(n.createdAt).toLocaleString()}</small>
               </div>
-              {!n.read && <span className="unread-dot" aria-label="Unread notification indicator" />}
-            </div>
+              <div className="notification-actions">
+                {n.link && (
+                  <Link
+                    className="secondary small"
+                    to={n.link}
+                    onClick={() => !n.read && markRead(n._id)}
+                  >
+                    View
+                  </Link>
+                )}
+                {!n.read && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => markRead(n._id)}
+                    aria-label={`Mark notification "${n.title}" as read`}
+                  >
+                    Mark read
+                  </button>
+                )}
+                {!n.read && <span className="unread-dot" aria-label="Unread notification indicator" />}
+              </div>
+            </article>
           ))
         )}
         {!items.length && !loading && (
@@ -1111,12 +1306,14 @@ function Profile({ user, setUser }) {
     subjects: (user.subjects || []).join(", ")
   });
   const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     setMsg("");
+    setError("");
     try {
       const { data } = await api.put("/auth/profile", {
         ...form,
@@ -1132,7 +1329,7 @@ function Profile({ user, setUser }) {
       setUser(data.user);
       setMsg("Profile updated successfully!");
     } catch (e) {
-      setMsg(e.response?.data?.message || "Unable to update profile");
+      setError(e.response?.data?.message || "Unable to update profile");
     } finally {
       setSaving(false);
     }
@@ -1147,6 +1344,12 @@ function Profile({ user, setUser }) {
           <p>Tell your college peers what subjects and skills you can learn and teach.</p>
         </div>
       </div>
+
+      {error && (
+        <div className="alert" role="alert">
+          {error}
+        </div>
+      )}
 
       <section className="panel" aria-labelledby="profile-form-title">
         <h3 id="profile-form-title" className="sr-only">Edit Profile Details</h3>

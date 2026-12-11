@@ -86,9 +86,11 @@ stateDiagram-v2
     [*] --> Pending: Learner requests session
     Pending --> Accepted: Tutor accepts request
     Pending --> Rejected: Tutor rejects request
+    Pending --> Cancelled: Learner cancels request
     Accepted --> Completed: Tutor or Learner completes session
     Completed --> [*]: Learner submits verified review
     Rejected --> [*]
+    Cancelled --> [*]
 ```
 
 ---
@@ -212,7 +214,7 @@ All protected endpoints require the HTTP header `Authorization: Bearer <token>`.
 | `POST` | `/api/auth/login` | Public (Rate-limited) | Authenticate student and obtain JWT |
 | `GET` | `/api/auth/profile` | Protected | Retrieve authenticated student profile |
 | `PUT` | `/api/auth/profile` | Protected | Update profile, bio, subjects, skills, availability |
-| `GET` | `/api/doubts` | Protected | List doubts with optional `?search=` and `?subject=` |
+| `GET` | `/api/doubts` | Protected | List doubts with optional `?search=`, `?subject=`, and `?status=` |
 | `POST` | `/api/doubts` | Protected | Create academic question with title, description, tags |
 | `GET` | `/api/doubts/:id` | Protected | Get doubt details and peer answer thread |
 | `POST` | `/api/doubts/:id/answers` | Protected | Post an answer to a doubt |
@@ -223,6 +225,7 @@ All protected endpoints require the HTTP header `Authorization: Bearer <token>`.
 | `POST` | `/api/bookings` | Protected | Request a session with date, time, mode, and location |
 | `PUT` | `/api/bookings/:id/accept` | Protected (Tutor) | Accept a pending session request |
 | `PUT` | `/api/bookings/:id/reject` | Protected (Tutor) | Reject a pending session request |
+| `PUT` | `/api/bookings/:id/cancel` | Protected (Learner) | Cancel a pending session request |
 | `PUT` | `/api/bookings/:id/complete` | Protected (Member) | Mark an accepted session as completed |
 | `GET` | `/api/notifications` | Protected | Retrieve notifications and unread count |
 | `PUT` | `/api/notifications/read-all`| Protected | Mark all notifications as read |

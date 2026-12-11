@@ -215,3 +215,62 @@ test("JSON array payloads return a clear 400 response", async () => {
   assert.equal(response.status, 400);
   assert.deepEqual(await json(response), { message: "JSON body must be an object" });
 });
+
+
+test("booking creation rejects non-string subject or location", async () => {
+  const tomorrow = new Date();
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const date = tomorrow.toISOString().slice(0, 10);
+
+  const nonStringSubject = await request("/api/bookings", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      tutor: "507f1f77bcf86cd799439012",
+      subject: { name: "DBMS" },
+      date,
+      time: "10:00"
+    })
+  });
+  assert.equal(nonStringSubject.status, 400);
+  assert.deepEqual(await json(nonStringSubject), {
+    message: "Tutor, subject, date and time are required"
+  });
+
+  const nonStringLocation = await request("/api/bookings", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      tutor: "507f1f77bcf86cd799439012",
+      subject: "DBMS",
+      date,
+      time: "10:00",
+      location: null
+    })
+  });
+  assert.equal(nonStringLocation.status, 400);
+  assert.deepEqual(await json(nonStringLocation), {
+    message: "Location and notes must be text"
+  });
+});
+
+test("review submission rejects non-numeric rating values like booleans", async () => {
+  const response = await request("/api/reviews/booking/507f1f77bcf86cd799439013", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${userToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ rating: true })
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await json(response), {
+    message: "Rating must be an integer from 1 to 5"
+  });
+});

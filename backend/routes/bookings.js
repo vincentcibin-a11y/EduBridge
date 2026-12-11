@@ -12,6 +12,50 @@ const findBooking = async (id) => {
   return Booking.findById(id);
 };
 
+const populateBooking = (booking) =>
+  booking.populate([
+    { path: "learner", select: "name email" },
+    { path: "tutor", select: "name email skills subjects ratingAverage ratingCount" }
+  ]);
+
+/**
+ * Transitions a pending booking to a new status after verifying actor ownership.
+ */
+async function updatePendingBooking(req, res, {
+  actorRole,
+  nextStatus,
+  forbiddenMessage,
+  conflictMessage,
+  recipientField,
+  notificationTitle,
+  notificationMessage,
+  errorMessage
+}) {
+  try {
+    const booking = await findBooking(req.params.id);
+    if (!booking) return res.status(404).json({ message: "Booking not found" });
+    if (String(booking[actorRole]) !== String(req.user.id)) {
+      return res.status(403).json({ message: forbiddenMessage });
+    }
+    if (booking.status !== "pending") {
+      return res.status(409).json({ message: conflictMessage });
+    }
+    booking.status = nextStatus;
+    await booking.save();
+    await Notification.create({
+      recipient: booking[recipientField],
+      type: "booking_update",
+      title: notificationTitle,
+      message: notificationMessage,
+      link: "/bookings"
+    });
+    await populateBooking(booking);
+    res.json({ booking });
+  } catch {
+    res.status(500).json({ message: errorMessage });
+  }
+}
+
 router.get("/", auth, async (req, res) => {
   try {
     const bookings = await Booking.find({
@@ -21,7 +65,7 @@ router.get("/", auth, async (req, res) => {
       .populate("tutor", "name email skills subjects ratingAverage ratingCount")
       .sort({ date: 1, time: 1, createdAt: -1 });
     res.json({ bookings });
-  } catch (e) {
+  } catch {
     res.status(500).json({ message: "Unable to load sessions right now" });
   }
 });
@@ -29,8 +73,11 @@ router.get("/", auth, async (req, res) => {
 router.post("/", auth, async (req, res) => {
   try {
     const { tutor, subject, mode = "offline", date, time, location = "", notes = "" } = req.body;
-    if (!tutor || !subject?.trim() || !date || !time) {
+    if (!tutor || typeof subject !== "string" || !subject.trim() || !date || !time) {
       return res.status(400).json({ message: "Tutor, subject, date and time are required" });
+    }
+    if (typeof location !== "string" || typeof notes !== "string") {
+      return res.status(400).json({ message: "Location and notes must be text" });
     }
     if (!mongoose.isValidObjectId(tutor)) {
       return res.status(400).json({ message: "Invalid tutor ID" });
@@ -65,8 +112,8 @@ router.post("/", auth, async (req, res) => {
       mode,
       date,
       time,
-      location: String(location).trim().slice(0, 200),
-      notes: String(notes).trim().slice(0, 1000)
+      location: location.trim().slice(0, 200),
+      notes: notes.trim().slice(0, 1000)
     });
     await Notification.create({
       recipient: tutor,
@@ -75,65 +122,51 @@ router.post("/", auth, async (req, res) => {
       message: "A student sent you a peer tutoring request.",
       link: "/bookings"
     });
-    await booking.populate([
-      { path: "learner", select: "name email" },
-      { path: "tutor", select: "name email skills subjects ratingAverage ratingCount" }
-    ]);
+    await populateBooking(booking);
     res.status(201).json({ booking });
-  } catch (e) {
+  } catch {
     res.status(500).json({ message: "Unable to create the session request" });
   }
 });
 
-router.put("/:id/accept", auth, async (req, res) => {
-  try {
-    const booking = await findBooking(req.params.id);
-    if (!booking) return res.status(404).json({ message: "Booking not found" });
-    if (String(booking.tutor) !== String(req.user.id)) {
-      return res.status(403).json({ message: "Only the tutor can accept this request" });
-    }
-    if (booking.status !== "pending") {
-      return res.status(409).json({ message: "Only pending requests can be accepted" });
-    }
-    booking.status = "accepted";
-    await booking.save();
-    await Notification.create({
-      recipient: booking.learner,
-      type: "booking_update",
-      title: "Tutoring request accepted",
-      message: "Your peer tutor accepted the session request.",
-      link: "/bookings"
-    });
-    res.json({ booking });
-  } catch (e) {
-    res.status(500).json({ message: "Unable to accept this request" });
-  }
-});
+router.put("/:id/accept", auth, (req, res) =>
+  updatePendingBooking(req, res, {
+    actorRole: "tutor",
+    nextStatus: "accepted",
+    forbiddenMessage: "Only the tutor can accept this request",
+    conflictMessage: "Only pending requests can be accepted",
+    recipientField: "learner",
+    notificationTitle: "Tutoring request accepted",
+    notificationMessage: "Your peer tutor accepted the session request.",
+    errorMessage: "Unable to accept this request"
+  })
+);
 
-router.put("/:id/reject", auth, async (req, res) => {
-  try {
-    const booking = await findBooking(req.params.id);
-    if (!booking) return res.status(404).json({ message: "Booking not found" });
-    if (String(booking.tutor) !== String(req.user.id)) {
-      return res.status(403).json({ message: "Only the tutor can reject this request" });
-    }
-    if (booking.status !== "pending") {
-      return res.status(409).json({ message: "Only pending requests can be rejected" });
-    }
-    booking.status = "rejected";
-    await booking.save();
-    await Notification.create({
-      recipient: booking.learner,
-      type: "booking_update",
-      title: "Tutoring request rejected",
-      message: "Your peer tutor rejected the session request.",
-      link: "/bookings"
-    });
-    res.json({ booking });
-  } catch (e) {
-    res.status(500).json({ message: "Unable to reject this request" });
-  }
-});
+router.put("/:id/reject", auth, (req, res) =>
+  updatePendingBooking(req, res, {
+    actorRole: "tutor",
+    nextStatus: "rejected",
+    forbiddenMessage: "Only the tutor can reject this request",
+    conflictMessage: "Only pending requests can be rejected",
+    recipientField: "learner",
+    notificationTitle: "Tutoring request rejected",
+    notificationMessage: "Your peer tutor rejected the session request.",
+    errorMessage: "Unable to reject this request"
+  })
+);
+
+router.put("/:id/cancel", auth, (req, res) =>
+  updatePendingBooking(req, res, {
+    actorRole: "learner",
+    nextStatus: "cancelled",
+    forbiddenMessage: "Only the learner can cancel this request",
+    conflictMessage: "Only pending requests can be cancelled",
+    recipientField: "tutor",
+    notificationTitle: "Tutoring request cancelled",
+    notificationMessage: "A learner cancelled their pending tutoring request.",
+    errorMessage: "Unable to cancel this request"
+  })
+);
 
 router.put("/:id/complete", auth, async (req, res) => {
   try {
@@ -159,8 +192,9 @@ router.put("/:id/complete", auth, async (req, res) => {
       message: "A tutoring session has been marked as completed.",
       link: "/bookings"
     });
+    await populateBooking(booking);
     res.json({ booking });
-  } catch (e) {
+  } catch {
     res.status(500).json({ message: "Unable to complete this session" });
   }
 });
